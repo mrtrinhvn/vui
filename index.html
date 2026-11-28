@@ -19,41 +19,92 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   .title { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
-  .sub { font-size: 13px; color: #94a3b8; max-width: 340px; line-height: 1.5; }
+  .sub { font-size: 13px; color: #94a3b8; max-width: 380px; line-height: 1.5; }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 18px; }
   .btn {
-    margin-top: 18px; display: inline-block; padding: 10px 20px;
+    display: inline-block; padding: 10px 18px;
     background: #0284c7; color: #fff; text-decoration: none;
-    border-radius: 10px; font-weight: 600; font-size: 14px;
+    border-radius: 10px; font-weight: 600; font-size: 13.5px;
   }
+  .btn-alt { background: #1e293b; border: 1px solid #38bdf8; color: #38bdf8; }
 </style>
 </head>
 <body>
   <div class="spinner" id="sp"></div>
-  <div class="title" id="st">Đang kết nối vào VuiRemote Hub...</div>
-  <div class="sub" id="dt">Tự động đồng bộ đường truyền Cloudflare mới nhất từ TX3 Mini</div>
-  <div id="act"></div>
+  <div class="title" id="st">Đang kết nối vào VuiRemote Hub (Dual-Gateway)...</div>
+  <div class="sub" id="dt">Tự động chọn kênh nhanh nhất giữa TX3 Mini & Samsung S23 Ultra</div>
+  <div class="btn-group" id="act"></div>
 <script>
 (function() {
   var gistId = "278d45e91b7d038cd49866643e87703f";
+  var suffix = window.location.search + window.location.hash;
+
+  function probeChannel(baseUrl, timeoutMs) {
+    return new Promise(function(resolve, reject) {
+      if (!baseUrl) return reject("empty");
+      var timer = setTimeout(function() { reject("timeout"); }, timeoutMs || 3200);
+      fetch(baseUrl + "/api/status?t=" + Date.now(), { mode: "cors", cache: "no-store" })
+        .then(function(r) {
+          clearTimeout(timer);
+          if (r.ok) resolve(baseUrl);
+          else reject("status_" + r.status);
+        })
+        .catch(function(e) {
+          clearTimeout(timer);
+          reject(e);
+        });
+    });
+  }
+
   fetch("https://api.github.com/gists/" + gistId + "?t=" + Date.now(), { cache: "no-store" })
     .then(function(r) { return r.json(); })
     .then(function(g) {
       var raw = g && g.files && g.files["vui_tunnel.json"] && g.files["vui_tunnel.json"].content;
       var data = JSON.parse(raw);
-      if (data && data.url) {
-        var target = data.url + window.location.search + window.location.hash;
-        document.getElementById("st").textContent = "Đã tìm thấy Hub! Đang chuyển hướng...";
-        document.getElementById("dt").textContent = data.url;
-        document.getElementById("act").innerHTML = '<a class="btn" href="' + target + '">Mở VuiRemote Ngay ➔</a>';
-        window.location.replace(target);
+      var tx3 = data.tx3_url || data.url || "";
+      var s23 = data.s23_url || "";
+      var primary = data.url || tx3 || s23;
+      if (!primary) throw new Error("Chưa có URL");
+
+      var btns = "";
+      if (tx3) btns += "<a class=\"btn\" href=\"" + tx3 + suffix + "\">📺 Kênh 1 (TX3 Mini) ➔</a>";
+      if (s23 && s23 !== tx3) btns += "<a class=\"btn btn-alt\" href=\"" + s23 + suffix + "\">📱 Kênh 2 (S23 Ultra) ➔</a>";
+      document.getElementById("act").innerHTML = btns;
+
+      // Try primary (TX3 Mini) and S23 Ultra simultaneously; prefer primary if healthy within 1.8s, else instant fallback to S23 Ultra
+      var redirected = false;
+      function go(u, label) {
+        if (redirected || !u) return;
+        redirected = true;
+        document.getElementById("st").textContent = "Đã kết nối qua " + label + "! Đang chuyển hướng...";
+        document.getElementById("dt").textContent = u;
+        window.location.replace(u + suffix);
+      }
+
+      if (tx3 && s23 && tx3 !== s23) {
+        probeChannel(tx3, 2200).then(function() {
+          go(tx3, "Kênh 1 (TX3 Mini)");
+        }).catch(function() {
+          probeChannel(s23, 3500).then(function() {
+            go(s23, "Kênh 2 (S23 Ultra)");
+          }).catch(function() {
+            go(primary, "Cổng mặc định");
+          });
+        });
+        // Also pre-probe S23 Ultra in parallel so if TX3 fails fast, S23 is already verified
+        probeChannel(s23, 3500).then(function() {
+          setTimeout(function() { go(s23, "Kênh 2 (S23 Ultra)"); }, 2300);
+        }).catch(function(){});
       } else {
-        throw new Error("Chưa có URL");
+        go(primary, "VuiRemote Hub");
       }
     })
     .catch(function(err) {
       document.getElementById("st").textContent = "Không tải được link tự động";
-      document.getElementById("dt").textContent = "Vui lòng thử tải lại trang sau vài giây.";
-      document.getElementById("act").innerHTML = '<a class="btn" href="http://192.168.1.88:8080">Mở qua mạng LAN (192.168.1.88)</a>';
+      document.getElementById("dt").textContent = "Vui lòng chọn kết nối mạng LAN bên dưới:";
+      document.getElementById("act").innerHTML =
+        "<a class=\"btn\" href=\"http://192.168.1.88:8080\">📺 LAN TX3 (192.168.1.88)</a>" +
+        "<a class=\"btn btn-alt\" href=\"http://192.168.1.13:8080\">📱 LAN S23 (192.168.1.13)</a>";
     });
 })();
 </script>
